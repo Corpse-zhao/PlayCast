@@ -10,7 +10,7 @@ final class VehicleTelemetryReaderTests: XCTestCase {
     }
 
     func testParseSpeedLittleEndian() throws {
-        // 0x0001 / raw=1234 (=12.34 km/h)
+        // 0x0001 / raw=1234 (=123.4 km/h, rSpeed 单位 0.1)
         let payload = Data([0x01, 0x00, 0xD2, 0x04])
         let parsed = try VehicleTelemetryParser().parse(payload: payload)
         XCTAssertEqual(parsed.address, 0x0001)
@@ -19,7 +19,7 @@ final class VehicleTelemetryReaderTests: XCTestCase {
         var snap = VehicleTelemetry()
         XCTAssertTrue(VehicleTelemetryParser().apply(
             address: parsed.address, raw: parsed.value, to: &snap))
-        XCTAssertEqual(snap.speedKmh!, 12.34, accuracy: 0.0001)
+        XCTAssertEqual(snap.speedKmh!, 123.4, accuracy: 0.0001)
         XCTAssertNotNil(snap.lastUpdate)
     }
 
@@ -39,9 +39,12 @@ final class VehicleTelemetryReaderTests: XCTestCase {
     }
 
     func testNegativePowerRecovery() throws {
-        // raw 0xFC18 as signed -1000 — 解析器当前读无符号，测试记录此限制
+        // raw 0xFC18 = -1000 W，rPower 有符号 16 位
         let parsed = try VehicleTelemetryParser().parse(payload: Data([0x02, 0x00, 0x18, 0xFC]))
-        XCTAssertEqual(parsed.value, 64536) // 待实车确认功率是否用补码
+        XCTAssertEqual(parsed.value, -1000)
+        var snap = VehicleTelemetry()
+        VehicleTelemetryParser().apply(address: parsed.address, raw: parsed.value, to: &snap)
+        XCTAssertEqual(snap.powerW!, -1000)
     }
 
     func testMalformed() {
