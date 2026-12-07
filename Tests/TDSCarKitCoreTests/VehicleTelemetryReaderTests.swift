@@ -19,7 +19,7 @@ final class VehicleTelemetryReaderTests: XCTestCase {
         var snap = VehicleTelemetry()
         XCTAssertTrue(VehicleTelemetryParser().apply(
             address: parsed.address, raw: parsed.value, to: &snap))
-        XCTAssertEqual(snap.speedKmh, 12.34, accuracy: 0.0001)
+        XCTAssertEqual(snap.speedKmh!, 12.34, accuracy: 0.0001)
         XCTAssertNotNil(snap.lastUpdate)
     }
 
@@ -30,12 +30,12 @@ final class VehicleTelemetryReaderTests: XCTestCase {
         // voltage 0x00B1, raw=7910 → 79.10 V
         let v = try parser.parse(payload: Data([0xB1, 0x00, 0xE6, 0x1E]))
         parser.apply(address: v.address, raw: v.value, to: &snap)
-        XCTAssertEqual(snap.voltage, 79.10, accuracy: 0.0001)
+        XCTAssertEqual(snap.voltage!, 79.10, accuracy: 0.0001)
 
         // power 0x0002, raw=2500 → 2500 W
         let p = try parser.parse(payload: Data([0x02, 0x00, 0xC4, 0x09]))
         parser.apply(address: p.address, raw: p.value, to: &snap)
-        XCTAssertEqual(snap.powerW, 2500)
+        XCTAssertEqual(snap.powerW!, 2500)
     }
 
     func testNegativePowerRecovery() throws {
