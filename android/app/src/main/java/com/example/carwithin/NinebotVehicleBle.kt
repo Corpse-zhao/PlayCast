@@ -76,6 +76,13 @@ internal class NinebotVehicleBle(
     private var readyUntil = 0L
     private var retries = 0
 
+    // PlayCast: BLE telemetry probe state. Active only while probing is true.
+    private var probing = false
+    private var probeStep = 0
+    private var probeFile: java.io.File? = null
+    private var probePendingSince = 0L
+    private var probeAnswered = false
+
     fun useSize(model: InstrumentModel) {
         if (!model.supportsVehicleBle) return
         if (phase != Phase.IDLE) cancelPairing()
@@ -335,6 +342,12 @@ internal class NinebotVehicleBle(
 
     private fun handle(frame: NinebotBleProtocol.Frame) {
         if (frame.dst != 0x3e) return
+        // PlayCast probe: any frame arriving during a probe is a candidate response.
+        // Handle it before the navigation/auth branches so the probe can advance.
+        if (probing) {
+            onProbeResponse(frame)
+            return
+        }
         if (frame.src == 0x23 && frame.command == 0x71) {
             when {
                 phase == Phase.START && frame.isNavigationAck() -> {
@@ -431,6 +444,88 @@ internal class NinebotVehicleBle(
         closeLink()
         update(Phase.CONNECT, "正在重新连接车辆，请先不要按 P 键…")
         later(1_500) { connect(vehicle) }
+    }
+
+    /**
+     * PlayCast: start the telemetry probe. Must be called while a BLE session is
+     * authenticated (phase ACTIVE). Walks read-only candidates and writes every
+     * decrypted response to Download/PlayCast/probe_<time>.txt.
+     */
+    fun startProbe(): Boolean {
+        if (phase !in listOf(Phase.START, Phase.ACTIVE) || crypto == null) {
+            log("探针需要先完成车辆配对（已认证会话），当前阶段：$phase")
+            return false
+        }
+        try {
+            probeFile = TelemetryProbe.outputFile(context)
+            probeFile!!.writeText(TelemetryProbe.header())
+        } catch (e: Exception) {
+            log("探针日志创建失败：${e.message}")
+            return false
+        }
+        probing = true
+        probeStep = 0
+        log("探针开始：共 ${TelemetryProbe.totalSteps} 步，结果写入 ${probeFile!!.absolutePath}")
+        sendProbeStep()
+        return true
+    }
+
+    fun stopProbe() {
+        if (!probing) return
+        probing = false
+        log("探针已停止，日志：${probeFile?.absolutePath ?: "无"}")
+    }
+
+    private fun sendProbeStep() {
+        if (!probing) return
+        val step = TelemetryProbe.step(probeStep)
+        if (step == null) {
+            probing = false
+            log("探针完成，共 ${TelemetryProbe.totalSteps} 步。日志：${probeFile?.absolutePath}")
+            return
+        }
+        if (sending || outgoing.isNotEmpty()) {
+            later(120) { sendProbeStep() }
+            return
+        }
+        probePendingSince = SystemClock.elapsedRealtime()
+        probeAnswered = false
+        if (send(step.candidate.dst, step.candidate.cmd, step.index, step.payload)) {
+            // 每步最多等 600ms；无回包也记录 none，然后继续下一步
+            val sentStep = probeStep
+            later(600) {
+                if (probing && probeStep == sentStep && !probeAnswered) {
+                    val current = TelemetryProbe.step(sentStep) ?: return@later
+                    appendProbeLine(current, null)
+                    probeStep++
+                    sendProbeStep()
+                }
+            }
+        } else {
+            val current = TelemetryProbe.step(probeStep) ?: return
+            appendProbeLine(current, null)
+            probeStep++
+            later(120) { sendProbeStep() }
+        }
+    }
+
+    private fun onProbeResponse(frame: NinebotBleProtocol.Frame) {
+        val step = TelemetryProbe.step(probeStep) ?: return
+        val raw = byteArrayOf(frame.src, frame.dst, frame.command, frame.index) + frame.payload
+        appendProbeLine(step, raw)
+        probeAnswered = true
+        probeStep++
+        sendProbeStep()
+    }
+
+    private fun appendProbeLine(step: TelemetryProbe.Step, response: ByteArray?) {
+        val line = TelemetryProbe.line(step, response)
+        log(line)
+        try {
+            probeFile?.appendText(line + "\n")
+        } catch (_: Exception) {
+            // 落盘失败不影响探测继续，日志里仍有记录
+        }
     }
 
     private fun send(dst: Int, cmd: Int, index: Int = 0, payload: ByteArray = byteArrayOf()): Boolean {
