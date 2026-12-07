@@ -31,4 +31,9 @@ jobs:
         run: python3 Tools/verify_legacy62.py
 
       - name: Run Swift core tests (includes telemetry parser)
-        run: bash Tools/test.sh
+        run: |
+          export CLANG_MODULE_CACHE_PATH=/private/tmp/playcast-cache/clang
+          export SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/playcast-cache/swift
+          swift test -c release --disable-sandbox \
+            --package-path "$GITHUB_WORKSPACE" \
+            --scratch-path /private/tmp/playcast-tests
