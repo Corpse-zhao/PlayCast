@@ -80,7 +80,7 @@ internal object TelemetryProbe {
     )
 
     private fun hex(v: Int) = String.format(Locale.US, "%02X", v and 0xFF)
-    fun hex(data: ByteArray) = data.joinToString("") { String.format(Locale.US, "%02X", it and 0xFF) }
+    fun hex(data: ByteArray) = data.joinToString("") { String.format(Locale.US, "%02X", it.toInt() and 0xFF) }
 
     /** 落盘到公共 Download 目录，用户在文件管理器里能找到。 */
     fun outputFile(context: Context): File {
