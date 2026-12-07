@@ -70,6 +70,12 @@ public struct TelemetryProbeCandidate: Sendable, Equatable {
     private static func hex(_ v: UInt8) -> String {
         String(format: "%02X", v)
     }
+
+    /// 闭包字段无法自动合成 Equatable，只比较决定帧布局的元数据。
+    public static func == (lhs: TelemetryProbeCandidate, rhs: TelemetryProbeCandidate) -> Bool {
+        lhs.name == rhs.name && lhs.destination == rhs.destination &&
+        lhs.command == rhs.command && lhs.index == rhs.index
+    }
 }
 
 // MARK: - 探针结果
