@@ -82,6 +82,8 @@ internal class NinebotVehicleBle(
     private var probeFile: java.io.File? = null
     private var probePendingSince = 0L
     private var probeAnswered = false
+    // 复用 1.0.10 的连接/认证流程，但认证成功后不开启导航，直接跑探针。
+    private var probeMode = false
 
     fun useSize(model: InstrumentModel) {
         if (!model.supportsVehicleBle) return
@@ -382,6 +384,11 @@ internal class NinebotVehicleBle(
                         mutableState.value = store.snapshot(state.value)
                         finish("已配对 ${vehicle.name}，启动 CarLife 时可自动唤醒仪表")
                     } catch (_: Exception) { fail("无法保存车辆配对密钥") }
+                } else if (probeMode) {
+                    // PlayCast: 复用 1.0.10 的认证流程，认证成功即开始探针，
+                    // 不发送 0x71 开屏指令，也不进入导航状态。
+                    update(Phase.ACTIVE, "车辆已认证，开始读取寄存器…")
+                    if (!beginProbe()) finish("探针无法启动")
                 } else {
                     update(Phase.START, "车辆已认证，等待仪表确认开启导航…")
                     handshake(0x23, 0x71, byteArrayOf(1), 5, 1_000, "仪表开启导航确认超时")
@@ -447,15 +454,32 @@ internal class NinebotVehicleBle(
     }
 
     /**
-     * PlayCast: start the telemetry probe. Must be called while a BLE session is
-     * authenticated (phase ACTIVE). Walks read-only candidates and writes every
-     * decrypted response to Download/PlayCast/probe_<time>.txt.
+     * PlayCast: start the telemetry probe.
+     *
+     * 若当前已认证，直接开始；否则复用 1.0.10 的连接→PREPARE→AUTH 流程
+     * （与「车辆配对」完全同一套代码），在 0x5D 认证成功时转入探针，而不是
+     * 发送 0x71 开启导航。因此用户不需要先启动投屏。
      */
     fun startProbe(): Boolean {
-        if (phase !in listOf(Phase.START, Phase.ACTIVE) || crypto == null) {
-            log("探针需要先完成车辆配对（已认证会话），当前阶段：$phase")
+        if (phase in listOf(Phase.START, Phase.ACTIVE) && crypto != null) {
+            return beginProbe()
+        }
+        val vehicle = attempt ?: state.value.saved
+        if (vehicle == null) {
+            log("探针需要一辆已配对的车辆，请先在「车辆配对」中按 P 键配对")
             return false
         }
+        if (!checkBluetooth(scan = false)) return false
+        probeMode = true
+        pairing = false
+        recoveries = 0
+        log("探针：使用已保存的配对密钥连接 ${vehicle.name}，认证成功后自动开始读取")
+        connect(vehicle)
+        return true
+    }
+
+    /** 真正开始逐步遍历候选帧。只在已认证会话上调用。 */
+    private fun beginProbe(): Boolean {
         try {
             probeFile = TelemetryProbe.outputFile(context)
             probeFile!!.writeText(TelemetryProbe.header())
@@ -481,7 +505,9 @@ internal class NinebotVehicleBle(
         val step = TelemetryProbe.step(probeStep)
         if (step == null) {
             probing = false
+            probeMode = false
             log("探针完成，共 ${TelemetryProbe.totalSteps} 步。日志：${probeFile?.absolutePath}")
+            finish("探针完成，结果已写入 Download/PlayCast")
             return
         }
         if (sending || outgoing.isNotEmpty()) {
@@ -580,7 +606,9 @@ internal class NinebotVehicleBle(
     }
 
     private fun fail(message: String) {
-        val signal = !pairing && phase in listOf(Phase.CONNECT, Phase.MTU, Phase.DISCOVER, Phase.PREPARE, Phase.AUTH, Phase.START, Phase.ACTIVE)
+        // 探针会话失败不算导航中断，不要回调 navigation()
+        val signal = !pairing && !probeMode &&
+            phase in listOf(Phase.CONNECT, Phase.MTU, Phase.DISCOVER, Phase.PREPARE, Phase.AUTH, Phase.START, Phase.ACTIVE)
         finish(message)
         if (signal) navigation(false, message)
     }
@@ -589,6 +617,9 @@ internal class NinebotVehicleBle(
         stopScan()
         closeLink()
         pairing = false
+        // 探针会话结束：清掉探针意图，避免影响下一次正常投屏/配对
+        probing = false
+        probeMode = false
         update(Phase.IDLE, message)
         attempt = null
     }
