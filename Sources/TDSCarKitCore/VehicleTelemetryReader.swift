@@ -39,16 +39,19 @@ public struct TelemetryRegister: Sendable, Equatable {
     public let offset: Double
     /// 字节宽度（1/2/4）
     public let width: Int
+    /// 是否按有符号解析（rPower 为有符号 16 位，回收时为负）
+    public let signed: Bool
     /// 是否已实车核对比例；未核对的字段仍解析，但 UI 可标记待校准
     public let verified: Bool
 
     public init(name: String, address: UInt16, scale: Double, offset: Double = 0,
-                width: Int = 2, verified: Bool = false) {
+                width: Int = 2, signed: Bool = false, verified: Bool = false) {
         self.name = name
         self.address = address
         self.scale = scale
         self.offset = offset
         self.width = width
+        self.signed = signed
         self.verified = verified
     }
 
@@ -60,12 +63,12 @@ public struct TelemetryRegister: Sendable, Equatable {
 }
 
 public enum VehicleRegisters {
-    /// 车速：rSpeed，社区实测为 0.01 km/h per unit（待用户实车核对）
+    /// 车速：rSpeed，NinebotEnhance 源码确认 0.1 km/h per unit
     public static let speed = TelemetryRegister(
-        name: "speed", address: 0x0001, scale: 0.01, verified: false)
-    /// 电机功率：rPower，负值表示动能回收（待核对）
+        name: "speed", address: 0x0001, scale: 0.1, verified: true)
+    /// 电机功率：rPower，有符号 16 位，>32767 表示动能回收（源码确认）
     public static let power = TelemetryRegister(
-        name: "power", address: 0x0002, scale: 1, verified: false)
+        name: "power", address: 0x0002, scale: 1, signed: true, verified: true)
     /// 档位：0x01:0x09
     public static let gear = TelemetryRegister(
         name: "gear", address: 0x0009, scale: 1, width: 1, verified: false)
@@ -121,6 +124,21 @@ public struct VehicleTelemetryParser: Sendable {
         var raw: UInt64 = 0
         for (i, b) in valueBytes.enumerated() {
             raw |= UInt64(b) << (8 * i)   // 小端
+        }
+
+        // 有符号字段按实际字节数符号扩展。
+        // rPower 是 16 位有符号：0xFC18 (-1000 W) 不能读成 64536。
+        if let reg = VehicleRegisters.all.first(where: { $0.address == address }), reg.signed {
+            switch valueBytes.count {
+            case 1:
+                return (address, Double(Int8(bitPattern: UInt8(truncatingIfNeeded: raw))))
+            case 2:
+                return (address, Double(Int16(bitPattern: UInt16(truncatingIfNeeded: raw))))
+            case 4:
+                return (address, Double(Int32(bitPattern: UInt32(truncatingIfNeeded: raw))))
+            default:
+                break
+            }
         }
         return (address, Double(raw))
     }
