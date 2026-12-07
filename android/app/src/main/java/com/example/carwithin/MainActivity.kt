@@ -1098,6 +1098,12 @@ class MainActivity : ComponentActivity() {
                     service.vehicleBle.forget(vehicle)
                 }
             }
+            // PlayCast: telemetry probe entry. Requires an authenticated BLE session.
+            Rule()
+            Setting(Icons.Outlined.Build, Indigo, "读取车辆数据探针（调试）",
+                "写入 Download/PlayCast/probe_*.txt") {
+                service.vehicleBle.startProbe()
+            }
         }
     }
 
