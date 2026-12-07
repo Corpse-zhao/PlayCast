@@ -511,7 +511,10 @@ internal class NinebotVehicleBle(
 
     private fun onProbeResponse(frame: NinebotBleProtocol.Frame) {
         val step = TelemetryProbe.step(probeStep) ?: return
-        val raw = byteArrayOf(frame.src, frame.dst, frame.command, frame.index) + frame.payload
+        val raw = byteArrayOf(
+            frame.src.toByte(), frame.dst.toByte(),
+            frame.command.toByte(), frame.index.toByte()
+        ) + frame.payload
         appendProbeLine(step, raw)
         probeAnswered = true
         probeStep++
