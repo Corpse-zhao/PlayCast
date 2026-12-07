@@ -79,7 +79,8 @@ final class TelemetryProbeTests: XCTestCase {
                                                       authenticated: true, wantsNavigation: false))
         XCTAssertFalse(VehicleNavigationPolicy.permits(read, pairing: false,
                                                        authenticated: false, wantsNavigation: false))
-        XCTAssertFalse(VehicleNavigationPolicy.permits(write, pairing: true,
-                                                       authenticated: false, wantsNavigation: false))
+        // 已认证时探针分支先跑，但 0x5C 不在只读白名单，必须继续走到默认拒绝
+        XCTAssertFalse(VehicleNavigationPolicy.permits(write, pairing: false,
+                                                       authenticated: true, wantsNavigation: false))
     }
 }
