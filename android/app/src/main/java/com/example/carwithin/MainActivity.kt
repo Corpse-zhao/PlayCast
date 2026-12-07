@@ -184,14 +184,18 @@ class MainActivity : ComponentActivity() {
         if (missing.isEmpty()) performBatteryScan() else batteryPermissions.launch(missing.toTypedArray())
     }
     private var pendingVehiclePair: NinebotVehicle? = null
+    private var pendingVehicleProbe = false
     private val vehiclePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val scan = pendingVehicleScan
         val pair = pendingVehiclePair
+        val probe = pendingVehicleProbe
         pendingVehicleScan = false
         pendingVehiclePair = null
+        pendingVehicleProbe = false
         if (NinebotVehicleBle.permissions(scan).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
             if (scan) projection?.vehicleBle?.scan()
             else if (pair != null) projection?.vehicleBle?.pair(pair)
+            else if (probe) projection?.vehicleBle?.startProbe()
         } else {
             projection?.record("请在应用权限中允许九号车辆蓝牙访问")
             android.widget.Toast.makeText(this, "请允许九号车辆蓝牙权限", android.widget.Toast.LENGTH_SHORT).show()
@@ -206,6 +210,19 @@ class MainActivity : ComponentActivity() {
         } else {
             pendingVehicleScan = scan
             pendingVehiclePair = vehicle
+            vehiclePermissions.launch(missing.toTypedArray())
+        }
+    }
+
+    /** PlayCast: 探针按钮入口，先补齐蓝牙权限再启动探针。 */
+    private fun requestProbeAccess() {
+        val missing = NinebotVehicleBle.permissions(false).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            projection?.vehicleBle?.startProbe()
+        } else {
+            pendingVehicleScan = false
+            pendingVehiclePair = null
+            pendingVehicleProbe = true
             vehiclePermissions.launch(missing.toTypedArray())
         }
     }
@@ -1101,8 +1118,8 @@ class MainActivity : ComponentActivity() {
             // PlayCast: telemetry probe entry. Requires an authenticated BLE session.
             Rule()
             Setting(Icons.Outlined.Build, Indigo, "读取车辆数据探针（调试）",
-                "写入 Download/PlayCast/probe_*.txt") {
-                service.vehicleBle.startProbe()
+                "自动连接已配对车辆并写入 Download/PlayCast/probe_*.txt") {
+                requestProbeAccess()
             }
         }
     }
