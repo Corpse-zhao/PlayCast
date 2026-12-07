@@ -1,0 +1,57 @@
+name: Build PlayCast IPA
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 16.2
+        run: |
+          if [ -d /Applications/Xcode_16.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          else
+            xcode-select -p
+          fi
+
+      # 与上游 SOURCE-BUILD.md 一致：先生成工程，再编译
+      - name: Generate Xcode project
+        run: python3 Tools/generate_project.py
+
+      - name: Swift package tests (telemetry parser + CarWithin core)
+        run: swift test
+
+      - name: Build unsigned IPA
+        env:
+          TDS_BUNDLE_IDENTIFIER: com.playcast.app
+        run: |
+          set -o pipefail
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath build/source build 2>&1 | tee xcodebuild.log
+
+      - name: Package IPA
+        run: |
+          APP="$(find build/source/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)"
+          test -n "$APP"
+          mkdir -p Payload dist
+          cp -R "$APP" Payload/
+          zip -qry dist/PlayCast-unsigned.ipa Payload
+          shasum -a 256 dist/PlayCast-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayCast-unsigned-ipa
+          path: dist/PlayCast-unsigned.ipa
